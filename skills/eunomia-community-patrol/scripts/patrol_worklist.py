@@ -114,7 +114,13 @@ SELF_MERGE_STARS = 240
 # gh failures worth another try: network drops and GitHub's rate pushback.
 TRANSIENT = re.compile(r"timeout|TLS handshake|connection reset|EOF|HTTP 50[234]"
                        r"|error connecting|dial tcp|connectex|connection refused"
-                       r"|no such host|secondary rate limit|submitted too quickly", re.I)
+                       r"|no such host|secondary rate limit|submitted too quickly"
+                       r"|(?:primary |secondary )?rate limit", re.I)
+# A throttled call is worth waiting for, not reporting as an unreadable
+# repository: gh prints the HTTP status and the reset time on stderr and exits
+# non-zero, which used to drop the whole repository from the sweep silently.
+RATE_LIMITED = re.compile(r"rate limit", re.I)
+RESET_AT = re.compile(r"resets? (?:in |at )?(\d+)")
 SUBMODULE_URL = re.compile(
     r"^\s*url\s*=\s*\S*github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?\s*$", re.M)
 SITEMAP = "https://eunomia.dev/sitemap.xml"
@@ -162,6 +168,13 @@ def run_gh(args, allow_fail):
                               encoding="utf-8")
         if proc.returncode == 0:
             return proc.stdout
+        if RATE_LIMITED.search(proc.stderr) and attempt < 4:
+            match = RESET_AT.search(proc.stderr)
+            # gh prints the wait in seconds; never sleep longer than 90 s
+            # without trying again.
+            delay = min(90.0, max(3.0, float(match.group(1)) if match else 5.0))
+            time.sleep(delay)
+            continue
         if attempt < 4 and TRANSIENT.search(proc.stderr):
             time.sleep(2 ** (attempt + 1))
             continue
@@ -760,6 +773,9 @@ def main():
                 name, out, missing, prs, views = fut.result()
             except Exception as exc:  # report, never hide, a repository that failed
                 errors[futures[fut]] = str(exc)
+                # Keep it in the counts: a repository dropped from the sweep
+                # otherwise looks clean.
+                results[futures[fut]] = {key: [] for key, _ in CATEGORIES}
                 continue
             results[name] = out
             traffic[name] = views
@@ -851,6 +867,10 @@ def main():
         print(f"INFO unavailable {check}: {len(names)} repositories")
     if errors:
         print(f"scan_errors: {len(errors)} {sorted(errors)}")
+    unscanned = sum(1 for n in errors if n in blocks)
+    if unscanned:
+        print(f"WARNING: {unscanned} of {len(repos)} repositories were not scanned; "
+              f"every count above is a lower bound")
     if args.markdown:
         for key, level in CATEGORIES:
             if worklist[key]:
