@@ -49,6 +49,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -72,6 +73,12 @@ READY = "Verdict: ready to merge"
 READY_CI = "Verdict: ready to merge once CI is green"
 VERDICT_SINCE = "2026-11-15T00:00:00Z"
 READY_LABEL = "AI review: ready to merge"
+
+
+def log(message):
+    print(message, file=sys.stderr, flush=True)
+
+
 NOT_READY_LABELS = {"AI review: merge after CI", "AI review: needs fixes",
                     "AI review: design problem", "AI review: not recommended",
                     "AI review: discussion"}
@@ -121,6 +128,12 @@ TRANSIENT = re.compile(r"timeout|TLS handshake|connection reset|EOF|HTTP 50[234]
 # non-zero, which used to drop the whole repository from the sweep silently.
 RATE_LIMITED = re.compile(r"rate limit", re.I)
 RESET_AT = re.compile(r"resets? (?:in |at )?(\d+)")
+# The GraphQL budget is shared by the whole token: track it, and make one
+# call wait for the reset instead of racing the others into it.
+BUDGET = {"remaining": None, "reset": 0.0}
+BUDGET_LOCK = threading.Lock()
+_POINTS = re.compile(r'"remaining":\s*(\d+)')
+_POINTS_AT = re.compile(r'"resetAt":\s*"([^"]+)"')
 SUBMODULE_URL = re.compile(
     r"^\s*url\s*=\s*\S*github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?\s*$", re.M)
 SITEMAP = "https://eunomia.dev/sitemap.xml"
@@ -162,21 +175,55 @@ CATEGORIES = [
 ]
 
 
+def _budget():
+    """Points left and when they come back; refreshed at most per reset."""
+    with BUDGET_LOCK:
+        if not BUDGET["reset"] or time.time() >= BUDGET["reset"] - 1:
+            proc = subprocess.run(
+                ["gh", "api", "graphql", "-f",
+                 "query={rateLimit{remaining resetAt}}"],
+                capture_output=True, text=True, encoding="utf-8")
+            pts = _POINTS.search(proc.stdout or "")
+            at = _POINTS_AT.search(proc.stdout or "")
+            BUDGET["remaining"] = int(pts.group(1)) if pts else None
+            BUDGET["reset"] = (dt.datetime.fromisoformat(
+                at.group(1).replace("Z", "+00:00")).timestamp()
+                if at and proc.returncode == 0 else 0.0)
+        return BUDGET["remaining"], BUDGET["reset"]
+
+
+def _wait_for_room():
+    """One call at a time against a per-token budget: wait for the reset
+    instead of racing the other calls into it."""
+    remaining, reset = _budget()
+    if remaining is None or remaining >= 60:
+        return
+    time.sleep(min(300.0, max(2.0, reset - time.time() + 2)))
+
+
 def run_gh(args, allow_fail):
-    for attempt in range(5):
+    graphql_call = args and args[0] == "api" and args[1] == "graphql"
+    for attempt in range(6):
+        if graphql_call:
+            _wait_for_room()
         proc = subprocess.run(["gh"] + args, capture_output=True, text=True,
                               encoding="utf-8")
         if proc.returncode == 0:
+            if graphql_call:
+                with BUDGET_LOCK:
+                    BUDGET["remaining"] = None  # re-read on the next call
+                    BUDGET["reset"] = 0.0
             return proc.stdout
-        if RATE_LIMITED.search(proc.stderr) and attempt < 4:
+        if RATE_LIMITED.search(proc.stderr) and attempt < 5:
             match = RESET_AT.search(proc.stderr)
-            # gh prints the wait in seconds; never sleep longer than 90 s
-            # without trying again.
-            delay = min(90.0, max(3.0, float(match.group(1)) if match else 5.0))
+            with BUDGET_LOCK:
+                BUDGET["remaining"] = 0
+                BUDGET["reset"] = max(BUDGET["reset"], time.time() + 60)
+            delay = min(120.0, max(3.0, float(match.group(1)) if match else 5.0))
             time.sleep(delay)
             continue
-        if attempt < 4 and TRANSIENT.search(proc.stderr):
-            time.sleep(2 ** (attempt + 1))
+        if attempt < 5 and TRANSIENT.search(proc.stderr):
+            time.sleep(2 ** min(attempt + 1, 5))
             continue
         if allow_fail:
             return None
@@ -759,31 +806,33 @@ def main():
         after = page["pageInfo"]["endCursor"]
     blocks = merge_blocks(args.org, repos)
 
-    workers = min(32, (os.cpu_count() or 4) * 4)
     site_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     site_future = None if args.no_site else site_pool.submit(check_site, args.site)
 
     results, errors, unavailable, pending, traffic = {}, {}, {}, [], {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(scan_repo, args.org, r, args.patrol, now,
-                               blocks[r["name"]], args.growth): r["name"]
-                   for r in repos}
-        for fut in concurrent.futures.as_completed(futures):
-            try:
-                name, out, missing, prs, views = fut.result()
-            except Exception as exc:  # report, never hide, a repository that failed
-                errors[futures[fut]] = str(exc)
-                # Keep it in the counts: a repository dropped from the sweep
-                # otherwise looks clean.
-                results[futures[fut]] = {key: [] for key, _ in CATEGORIES}
-                continue
-            results[name] = out
-            traffic[name] = views
-            for check in missing:
-                unavailable.setdefault(check, []).append(name)
-            pending += [dict(p, repo=name) for p in prs]
+    # One repository at a time: the GraphQL budget is per token, so parallel
+    # scanners only race each other into it and the last ones fall out of the
+    # sweep looking clean.
+    for r in repos:
+        try:
+            name, out, missing, prs, views = scan_repo(
+                args.org, r, args.patrol, now, blocks[r["name"]], args.growth)
+        except Exception as exc:  # report, never hide, a repository that failed
+            errors[r["name"]] = str(exc)
+            log(f"[{len(results) + 1}/{len(repos)}] {r['name']}: ERROR {exc}"[:200])
+            # Keep it in the counts: a repository dropped from the sweep
+            # otherwise looks clean.
+            results[r["name"]] = {key: [] for key, _ in CATEGORIES}
+            continue
+        results[name] = out
+        traffic[name] = views
+        for check in missing:
+            unavailable.setdefault(check, []).append(name)
+        pending += [dict(p, repo=name) for p in prs]
+        log(f"[{len(results)}/{len(repos)}] {name}: {len(prs)} PRs")
 
-        # Second phase: how far every open pull request is behind its base.
+    # Second phase: how far every open pull request is behind its base.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         behind = list(pool.map(
             lambda p: compare(args.org, p["repo"], p["base"], p["headsha"], "behind_by"),
             pending))
