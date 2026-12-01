@@ -266,14 +266,15 @@ another passage reads differently, these sections apply.
   authorization below also permits scoped commits to the exact writable fork
   branch of a pull request targeting this organization.
 - Operator, 2026-12-01, verbatim: “你来做, 确保都做掉, 上游也要收敛到可以验收的程度;
-  严格防止过度设计” and “也要让独立的巡检 在独立的 workspace 里面交叉 review”.
-  The one exception outside the organization: every open pull request of
-  `yunwei37` in `gojue/ecapture` gets the same review whenever its head
-  changes, for correctness, the smallest change and over-design. There the
-  patrol posts nothing: it records head, verdict and findings in
+  严格防止过度设计”, “也要让独立的巡检 在独立的 workspace 里面交叉 review” and
+  “巡检每轮审 yunwei37 给别人的所有 PR”.
+  The one exception outside the organization: every run reviews every open
+  pull request of `yunwei37` in a repository owned by neither `eunomia-bpf`
+  nor `yunwei37` (`gh search prs --author yunwei37 --state open`), for
+  correctness, the smallest change and over-design. There the patrol posts
+  nothing: it records head, verdict, findings and new maintainer comments in
   `/workspaces/.agent-state/eunomia-community-patrol/upstream-reviews.md`, and
-  pushes a confirmed fix as a forward-only commit on the pull request's branch
-  in `yunwei37/ecapture`.
+  pushes a confirmed fix as a forward-only commit on the pull request's branch.
 - Run in the Linux maintenance workspace. Do not redirect the task to Windows
   or PowerShell.
 - The duty runs every hour at minute 23 UTC (spark-manage
