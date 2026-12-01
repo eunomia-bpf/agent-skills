@@ -265,6 +265,15 @@ another passage reads differently, these sections apply.
 - Perform GitHub writes in `eunomia-bpf` repositories; the contributor-repair
   authorization below also permits scoped commits to the exact writable fork
   branch of a pull request targeting this organization.
+- Operator, 2026-12-01, verbatim: “你来做, 确保都做掉, 上游也要收敛到可以验收的程度;
+  严格防止过度设计” and “也要让独立的巡检 在独立的 workspace 里面交叉 review”.
+  The one exception outside the organization: every open pull request of
+  `yunwei37` in `gojue/ecapture` gets the same review whenever its head
+  changes, for correctness, the smallest change and over-design. There the
+  patrol posts nothing: it records head, verdict and findings in
+  `/workspaces/.agent-state/eunomia-community-patrol/upstream-reviews.md`, and
+  pushes a confirmed fix as a forward-only commit on the pull request's branch
+  in `yunwei37/ecapture`.
 - Run in the Linux maintenance workspace. Do not redirect the task to Windows
   or PowerShell.
 - The duty runs every hour at minute 23 UTC (spark-manage
