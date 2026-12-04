@@ -451,6 +451,42 @@ def merge_blocks(org, repos):
     return blocks
 
 
+RUN_FAILED = {"failure", "timed_out", "startup_failure"}
+
+
+def stale_branch_failures(org, name, ref, target):
+    """A path-filtered workflow runs only on the commits that touch its
+    paths, so the head's check rollup can be empty or green while the
+    workflow's latest push run on the default branch is still red (ebpfos
+    `Host tests`, 2026-12-04). The latest push run of each active workflow
+    decides."""
+    branch, head = ref["name"], target.get("oid") or ""
+    runs = gh(["api", f"repos/{org}/{name}/actions/runs?branch="
+               f"{urllib.parse.quote(branch, safe='')}&event=push&per_page=50",
+               "--jq", "[.workflow_runs[] | {w: .workflow_id, n: .name, s: .status,"
+               " c: .conclusion, sha: .head_sha, url: .html_url}]"], allow_fail=True) or []
+    latest = {}
+    for run in runs:  # newest first
+        if run["s"] == "completed":
+            latest.setdefault(run["w"], run)
+    red = [r for r in latest.values() if r["c"] in RUN_FAILED and r["sha"] != head]
+    if not red:
+        return []
+    active = gh(["api", f"repos/{org}/{name}/actions/workflows?per_page=100", "--jq",
+                 "[.workflows[] | select(.state == \"active\") | .id]"], allow_fail=True)
+    items = []
+    for r in red:
+        if active is not None and r["w"] not in active:
+            continue
+        sha = r["sha"][:8]
+        items.append({"repo": name, "branch": branch, "sha": sha, "state": "FAILURE",
+                      "title": f"{branch} {sha} {r['n']}",
+                      "detail": f"latest push run of {r['n']} ({r['c']}) is on {sha}; "
+                                f"head {head[:8]} has no run of it",
+                      "url": r["url"]})
+    return items
+
+
 def scan_repo(org, repo, patrol, now, merge_block, growth):
     """Everything about one repository except the per-PR base comparisons,
     which come back as `pending` for the second, parallel phase."""
@@ -466,6 +502,8 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
             {"repo": name, "branch": ref.get("name"), "sha": sha, "state": rollup,
              "title": f"{ref.get('name')} {sha}", "detail": rollup,
              "url": f"https://github.com/{org}/{name}/commits/{ref.get('name')}"})
+    elif ref.get("name"):
+        out["default_branch_failing"] += stale_branch_failures(org, name, ref, target)
 
     for pr in paged(PULLS, "pullRequests", org=org, repo=name):
         author = login(pr)
