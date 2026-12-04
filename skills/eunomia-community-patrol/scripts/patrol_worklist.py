@@ -495,6 +495,18 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
                 dict(item, detail=first + ("; " + todo if todo else "")))
         approved = (bool(head_reviews) and is_ready(head_reviews[-1])
                     and READY_LABEL in labels and not labels & NOT_READY_LABELS)
+        # reviews(last: 40) is a window: on a busy pull request the head
+        # review can fall out of it. Read every review of the head through
+        # REST before calling it unreviewed. A verdict label alone does not
+        # answer it: the label stays when someone else pushes a new head.
+        if not head_reviews and len(pr["reviews"]["nodes"]) >= 40:
+            rest = gh_lines(["api", "--paginate",
+                             f"repos/{org}/{name}/pulls/{pr['number']}/reviews?per_page=100",
+                             "--jq", ".[] | {author: {login: .user.login}, body, state,"
+                                     " submittedAt: .submitted_at, commit: {oid: .commit_id}}"],
+                            allow_fail=True) or []
+            head_reviews = [r for r in rest if by_patrol(r, patrol)
+                            and r["commit"]["oid"] == pr["headRefOid"]]
         if not head_reviews:
             out["pr_needs_review"].append(item)
         else:
