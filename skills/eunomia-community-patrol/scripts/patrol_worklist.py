@@ -454,17 +454,66 @@ def merge_blocks(org, repos):
 RUN_FAILED = {"failure", "timed_out", "startup_failure"}
 
 
+def runs_on_branch_push(text):
+    """False only when a workflow's `on:` block clearly has no trigger for a
+    push to a branch: no `push` key, or a `push` limited to tags. A workflow
+    that once ran on push and now runs only on tags or by hand keeps its old
+    red push run forever (nccl-eBPF `publish.yml`, 2026-12-04). Anything this
+    reading cannot settle counts as a branch trigger."""
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines)
+                  if re.match(r"""^['"]?on['"]?\s*:""", l)), None)
+    if start is None:
+        return True
+    inline = lines[start].split(":", 1)[1].split("#", 1)[0].strip()
+    if inline:
+        return True
+    block = []
+    for line in lines[start + 1:]:
+        if line.strip() and not line[0].isspace() and not line.lstrip().startswith("#"):
+            break
+        block.append(line)
+    keys = [(len(l) - len(l.lstrip()), l.strip()) for l in block
+            if l.strip() and not l.strip().startswith("#")]
+    if not keys:
+        return True
+    top = min(k[0] for k in keys)
+    push = None
+    for i, (ind, body) in enumerate(keys):
+        if ind == top and re.match(r"push\s*:", body):
+            push = i
+    if push is None:
+        return any(ind == top and re.match(r"-\s*['\"]?push\b", body) for ind, body in keys)
+    if keys[push][1].split(":", 1)[1].split("#", 1)[0].strip():
+        return True
+    sub = []
+    for ind, body in keys[push + 1:]:
+        if ind <= top:
+            break
+        sub.append((ind, body))
+    if not sub:
+        return True
+    subtop = min(k[0] for k in sub)
+    names = {b.split(":", 1)[0].strip() for ind, b in sub if ind == subtop}
+    tags_only = names & {"tags", "tags-ignore"} and not names & {"branches", "branches-ignore"}
+    return not tags_only
+
+
 def stale_branch_failures(org, name, ref, target):
     """A path-filtered workflow runs only on the commits that touch its
     paths, so the head's check rollup can be empty or green while the
     workflow's latest push run on the default branch is still red (ebpfos
-    `Host tests`, 2026-12-04). The latest push run of each active workflow
-    decides."""
+    `Host tests`, 2026-12-04). The latest push, manual or scheduled run of
+    each active workflow decides, so a manual run that passed after the red
+    push run clears it (eunomia-template `Build and publish`), and a workflow
+    whose current definition no longer runs on a branch push is skipped."""
     branch, head = ref["name"], target.get("oid") or ""
     runs = gh(["api", f"repos/{org}/{name}/actions/runs?branch="
-               f"{urllib.parse.quote(branch, safe='')}&event=push&per_page=50",
-               "--jq", "[.workflow_runs[] | {w: .workflow_id, n: .name, s: .status,"
-               " c: .conclusion, sha: .head_sha, url: .html_url}]"], allow_fail=True) or []
+               f"{urllib.parse.quote(branch, safe='')}&per_page=100",
+               "--jq", "[.workflow_runs[] | select(.event == \"push\" or .event =="
+               " \"workflow_dispatch\" or .event == \"schedule\") | {w: .workflow_id,"
+               " n: .name, s: .status, c: .conclusion, sha: .head_sha, url: .html_url}]"],
+              allow_fail=True) or []
     latest = {}
     for run in runs:  # newest first
         if run["s"] == "completed":
@@ -473,15 +522,23 @@ def stale_branch_failures(org, name, ref, target):
     if not red:
         return []
     active = gh(["api", f"repos/{org}/{name}/actions/workflows?per_page=100", "--jq",
-                 "[.workflows[] | select(.state == \"active\") | .id]"], allow_fail=True)
+                 "[.workflows[] | select(.state == \"active\") | {id, path}]"],
+                allow_fail=True)
+    paths = None if active is None else {w["id"]: w["path"] for w in active}
     items = []
     for r in red:
-        if active is not None and r["w"] not in active:
-            continue
+        if paths is not None:
+            if r["w"] not in paths:
+                continue
+            content = gh(["api", f"repos/{org}/{name}/contents/"
+                          f"{urllib.parse.quote(paths[r['w']], safe='/')}?ref={head}",
+                          "--jq", "{t: (.content | @base64d)}"], allow_fail=True)
+            if content and not runs_on_branch_push(content["t"]):
+                continue
         sha = r["sha"][:8]
         items.append({"repo": name, "branch": branch, "sha": sha, "state": "FAILURE",
                       "title": f"{branch} {sha} {r['n']}",
-                      "detail": f"latest push run of {r['n']} ({r['c']}) is on {sha}; "
+                      "detail": f"latest run of {r['n']} ({r['c']}) is on {sha}; "
                                 f"head {head[:8]} has no run of it",
                       "url": r["url"]})
     return items
