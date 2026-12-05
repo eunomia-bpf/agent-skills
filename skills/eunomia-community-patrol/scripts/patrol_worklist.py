@@ -280,7 +280,7 @@ query($org: String!, $repo: String!, $after: String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number title url isDraft mergeable createdAt updatedAt
-        author { login } authorAssociation
+        author { __typename login } authorAssociation
         baseRefName headRefOid isCrossRepository maintainerCanModify
         headRepository { nameWithOwner }
         labels(first: 20) { nodes { name } }
@@ -629,7 +629,11 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
         author_times.append(parse_time(pr["createdAt"]))
         if commit.get("committedDate"):
             author_times.append(parse_time(commit["committedDate"]))
-        if author != patrol and now - max(author_times) > dt.timedelta(days=14):
+        # A bot author (Dependabot, Renovate) never answers, so "silent for two
+        # weeks" and a replacement pull request mean nothing for it; its
+        # pull request is rebased by asking the bot (SKILL.md).
+        if (author != patrol and not is_bot(pr)
+                and now - max(author_times) > dt.timedelta(days=14)):
             out["pr_author_silent_14d"].append(
                 dict(item, silent_days=(now - max(author_times)).days))
         # The patrol's last word includes reviews: a PR whose last activity
