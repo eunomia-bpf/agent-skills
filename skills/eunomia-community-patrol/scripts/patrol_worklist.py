@@ -122,7 +122,8 @@ SELF_MERGE_STARS = 240
 TRANSIENT = re.compile(r"timeout|TLS handshake|connection reset|EOF|HTTP 50[234]"
                        r"|error connecting|dial tcp|connectex|connection refused"
                        r"|no such host|secondary rate limit|submitted too quickly"
-                       r"|(?:primary |secondary )?rate limit", re.I)
+                       r"|(?:primary |secondary )?rate limit"
+                       r"|unexpected end of JSON input", re.I)
 # A throttled call is worth waiting for, not reporting as an unreadable
 # repository: gh prints the HTTP status and the reset time on stderr and exits
 # non-zero, which used to drop the whole repository from the sweep silently.
