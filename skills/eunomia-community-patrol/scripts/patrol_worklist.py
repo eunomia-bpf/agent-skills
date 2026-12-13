@@ -171,6 +171,7 @@ CATEGORIES = [
     ("bug_fixed_awaiting_close", "INFO"),
     ("release_pending", "INFO"),
     ("workflows_disabled_manually", "INFO"),
+    ("alerts_stale_manifest", "INFO"),
     ("issue_unlabeled", "INFO"),
     ("pr_first_time_contributor", "INFO"),
 ]
@@ -773,12 +774,21 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
              "title": (rule.get("description") or rule.get("id") or "")[:90],
              "detail": f"{rule.get('security_severity_level') or rule.get('severity')} {location}"})
 
-    alerts = gh(["api", f"repos/{org}/{name}/dependabot/alerts?state=open&per_page=100"],
-                allow_fail=True)
+    alerts = gh_lines(["api", "--paginate", "--jq", ".[]",
+                       f"repos/{org}/{name}/dependabot/alerts?state=open&per_page=100"],
+                      allow_fail=True)
     if alerts is None:
         unavailable.add("dependency_alerts")
+    # An alert outlives a deleted manifest; it is no live vulnerability then.
+    manifest_live = {}
+    head_oid = target.get("oid")
     for a in alerts or []:
-        out["alerts_open"].append(
+        path = a["dependency"]["manifest_path"]
+        if path not in manifest_live:
+            manifest_live[path] = not head_oid or run_gh(
+                ["api", f"repos/{org}/{name}/contents/{path}?ref={head_oid}",
+                 "--jq", ".path"], True) is not None
+        out["alerts_open" if manifest_live[path] else "alerts_stale_manifest"].append(
             {"repo": name, "number": a["number"], "url": a["html_url"],
              "severity": a["security_advisory"]["severity"],
              "package": a["dependency"]["package"]["name"],
