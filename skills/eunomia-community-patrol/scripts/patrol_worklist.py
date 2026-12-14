@@ -342,7 +342,8 @@ query($q: String!, $after: String) {
       ... on Issue { number title url repository { name }
         lastComment: comments(last: 1) { nodes { author { login } body createdAt } } }
       ... on PullRequest { number title url repository { name }
-        lastComment: comments(last: 1) { nodes { author { login } body createdAt } } }
+        lastComment: comments(last: 1) { nodes { author { login } body createdAt } }
+        lastReviews: reviews(last: 5) { nodes { author { login } body submittedAt } } }
     }
   }
 }"""
@@ -362,7 +363,13 @@ def operator_comments_on_closed(org, patrol, now):
         page = graphql(CLOSED_COMMENTED, q=query, after=after)["search"]
         for node in page["nodes"]:
             last = ((node.get("lastComment") or {}).get("nodes") or [None])[0]
-            if (last and by_operator(last, patrol)
+            # A marked review submitted after the comment answers it too: the
+            # patrol answers on a pull request through its review of the head.
+            answered = last and any(
+                by_patrol(r, patrol) and r.get("submittedAt")
+                and parse_time(r["submittedAt"]) > parse_time(last["createdAt"])
+                for r in ((node.get("lastReviews") or {}).get("nodes") or []))
+            if (last and by_operator(last, patrol) and not answered
                     and parse_time(last["createdAt"]) >= MARK_SINCE):
                 items.append({"repo": node["repository"]["name"], "number": node["number"],
                               "url": node["url"], "title": node["title"][:90],
