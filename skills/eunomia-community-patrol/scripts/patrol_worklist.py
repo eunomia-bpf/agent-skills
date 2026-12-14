@@ -47,8 +47,10 @@ Usage: patrol_worklist.py [--org eunomia-bpf] [--patrol yunwei37]
                           [--json out.json] [--markdown]
 """
 import argparse
+import base64
 import concurrent.futures
 import datetime as dt
+import fnmatch
 import json
 import os
 import re
@@ -60,6 +62,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+
+try:
+    import yaml
+except ImportError:  # publish_block then counts every push workflow as publishing
+    yaml = None
 
 MAINTAINER = {"OWNER", "MEMBER", "COLLABORATOR"}
 # The patrol posts from the operator's account; its own reviews and comments
@@ -555,6 +562,71 @@ def dependents_block(org, name):
         found.append("dependents unreadable: " + ", ".join(unread))
     DEPENDENTS[name] = "; ".join(found) or None
     return DEPENDENTS[name]
+
+
+PUBLISH_STEP = re.compile(
+    r"softprops/action-gh-release|actions/create-release|ncipollo/release-action"
+    r"|gh release (?:create|upload)|goreleaser|docker/build-push-action|docker push"
+    r"|npm publish|cargo publish|twine upload|pypa/gh-action-pypi-publish")
+PUBLISHES = {}
+
+
+def _branch_matches(patterns, branch):
+    if patterns is None:
+        return True
+    if isinstance(patterns, str):
+        patterns = [patterns]
+    return any(fnmatch.fnmatchcase(branch, str(p)) for p in patterns)
+
+
+def publish_block(org, name, branch):
+    """Why merging into branch would publish something, or None. A merge
+    under the small-repository rule must not cut a release or push an image
+    or package (SKILL.md, Never Perform These Actions): eunomia-template's
+    docker.yml and publish.yml release on every push to main, so its pull
+    requests were listed for a self-merge. Read once per repository and base,
+    only for repositories with a pull request ready to merge; a workflow that
+    cannot be read counts as publishing."""
+    key = (name, branch)
+    if key in PUBLISHES:
+        return PUBLISHES[key]
+    found = []
+    paths = gh(["api", f"repos/{org}/{name}/contents/.github/workflows?ref={urllib.parse.quote(branch)}",
+                "--jq", "[.[] | select(.type == \"file\") | .path]"], allow_fail=True)
+    if paths is None:
+        paths = []  # no workflow directory: nothing runs on push
+    for path in paths:
+        if not path.endswith((".yml", ".yaml")):
+            continue
+        text = gh(["api", f"repos/{org}/{name}/contents/{path}?ref={urllib.parse.quote(branch)}",
+                   "--jq", "{c: .content}"], allow_fail=True)
+        try:
+            text = base64.b64decode(text["c"]).decode("utf-8", "replace")
+            doc = yaml.safe_load(text) or {}
+        except Exception:  # unreadable or not YAML: assume it may publish
+            found.append(f"{path} unreadable")
+            continue
+        on = doc.get("on", doc.get(True)) if isinstance(doc, dict) else None
+        if isinstance(on, str):
+            on = {on: None}
+        elif isinstance(on, list):
+            on = {e: None for e in on}
+        if not isinstance(on, dict) or "push" not in on:
+            continue
+        push = on["push"] or {}
+        if not isinstance(push, dict):
+            push = {}
+        if "tags" in push and "branches" not in push:
+            continue  # tag pushes only
+        if not _branch_matches(push.get("branches"), branch):
+            continue
+        if any(fnmatch.fnmatchcase(branch, str(p)) for p in push.get("branches-ignore") or []):
+            continue
+        step = PUBLISH_STEP.search(text)
+        if step:
+            found.append(f"{path} runs {step.group(0)} on push to {branch}")
+    PUBLISHES[key] = ("merge publishes: " + "; ".join(found)) if found else None
+    return PUBLISHES[key]
 
 
 RUN_FAILED = {"failure", "timed_out", "startup_failure"}
@@ -1090,6 +1162,8 @@ def main():
         if count == 0 and p["ready"]:
             if p["merge_block"] is None:
                 p["merge_block"] = blocks[p["repo"]] = dependents_block(args.org, p["repo"])
+            if p["merge_block"] is None:
+                p["merge_block"] = publish_block(args.org, p["repo"], p["base"])
             if p["merge_block"] is None:
                 out["pr_merge_small_repo"].append(p["item"])
             else:
