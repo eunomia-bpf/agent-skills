@@ -138,6 +138,12 @@ Operator, 2026-11-13, verbatim:
 
 > “你也仔细想想还有没有别的社区相关的需要 check 的, check 之后你就提示 info / warn 啥的...”
 
+Operator, 2026-12-14, verbatim:
+
+> “啊，不是说发现 bug / 别人提交的 issue 包括 feature 巡检就要立刻处理并且开 pr 吗”
+
+> “去看看有没有啥没解决的，确保都解决掉。”
+
 This section and the meta rule above come before every other rule in this
 skill, the automation prompt, the duty prompt and the local memory. Where
 another passage reads differently, these sections apply.
@@ -165,6 +171,22 @@ another passage reads differently, these sections apply.
   or apply the label. When the report lacks something only the reporter has,
   publish the specific question and work the item again every run until one of
   the two outcomes holds.
+- Every feature requested in an issue, by a user or anyone else, is handled the
+  same way: the patrol implements the smallest change that delivers it and opens
+  a pull request linked from the issue. When the repository's own rules require
+  a maintainer's agreement before such code is written (bpftime's
+  `DECISIONS.md` and `CLAUDE.md` do for a new lock, shared-memory layout, attach
+  path, thread, constructor, environment variable or protocol, or more than
+  about 100 production lines), the patrol publishes the design on the issue,
+  asks for that agreement, and opens the pull request in the run after it is
+  given. A bug whose fix needs the same agreement is handled the same way.
+- Every run works every `WARN` item of its worklist, the ones carried over from
+  earlier runs as much as the new ones. Comparing the worklist with the previous
+  run's only shows what changed; it does not narrow what this run handles. An
+  item is handled only when it reaches the outcome this skill sets for it, such
+  as a fix pull request or a `false positive` label for a reported bug; a
+  comment or a verdict alone does not handle it. Each run report lists every
+  `bug_unresolved` item with the action taken on it in that run.
 - Run CI for every pull request whose workflow runs wait for approval
   (`action_required`, usual for forks and first-time contributors). Approving
   the run is mandatory whenever it is safe, and the patrol decides that itself:
@@ -464,7 +486,11 @@ generated artifacts, or runnable examples.
 
 ### Support, features, duplicates, unsupported requests, and stale items
 
-Classify from available evidence and post a concrete reason and next step when
+A feature request follows the rule in **Highest Priority** above: implement it
+and open a pull request, or publish the design and ask for the agreement the
+repository requires. For support questions, duplicates, unsupported requests
+and stale items, classify from available evidence and post a concrete reason
+and next step when
 a public response is useful. Point to relevant documentation, existing issues
 or pull requests, supported scope, the needed maintainer decision, or the
 reporter's next action. Never promise a response or delivery timeline.
