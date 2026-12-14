@@ -688,10 +688,13 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
             out[key].append(item)
         # A requested feature also ends with a pull request linked from its
         # issue (operator, 2026-12-14); a bug-like issue is counted above.
+        # A feature already delivered on the default branch waits for its
+        # close, like a fixed bug.
         elif (not bug_like and not linked
               and (any(FEATURE_LABEL.search(l) for l in labels)
                    or FEATURE_TITLE.search(issue["title"]))):
-            out["feature_unresolved"].append(item)
+            key = "bug_fixed_awaiting_close" if labels & FIXED_LABELS else "feature_unresolved"
+            out[key].append(item)
         if not labels:
             out["issue_unlabeled"].append(item)
         last = (issue["lastComment"]["nodes"] or [None])[0]
