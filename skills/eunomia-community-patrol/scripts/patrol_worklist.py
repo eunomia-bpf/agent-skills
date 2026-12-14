@@ -828,13 +828,15 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
 
     queued = gh_lines(["api", "--paginate",
                        f"repos/{org}/{name}/actions/runs?status=queued&per_page=100",
-                       "--jq", ".workflow_runs[] | {name, created_at, html_url}"],
+                       "--jq", ".workflow_runs[] | {name, created_at, run_started_at, html_url}"],
                       allow_fail=True)
     if queued is None:
         unavailable.add("queued_runs")
     stale = {}
     for run in queued or []:
-        age = now - parse_time(run["created_at"])
+        # A re-run attempt keeps the first attempt's created_at; its queue age
+        # starts at run_started_at.
+        age = now - parse_time(run.get("run_started_at") or run["created_at"])
         if age > QUEUED_STALE:
             stale.setdefault(run["name"], []).append((age, run["html_url"]))
     for workflow, ages in sorted(stale.items()):
