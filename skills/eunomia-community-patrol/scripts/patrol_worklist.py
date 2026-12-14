@@ -25,8 +25,12 @@ INFO  reported for maintainers: pull requests ready to merge elsewhere, bugs
       not read.
 
 A small independent repository has fewer than 240 stars and is no git
-submodule of another repository in the organization; a ready pull request
-there is listed for the patrol to merge once its review finds it normal.
+submodule of another repository in the organization. Before a ready pull
+request there is listed for the patrol to merge (once its review finds it
+normal), the repository is also checked for dependents: its GitHub dependents
+page, a package of its own on crates.io, npm or PyPI, and another repository
+of the organization that names it in a manifest, on the default branch or in
+an open pull request. Any of them sends the pull request to a maintainer.
 
 The patrol posts from the operator's account and ends its own reviews and
 comments with `*AI patrol review*`; the same account without that mark is the
@@ -462,6 +466,95 @@ def merge_blocks(org, repos):
         else:
             blocks[r["name"]] = None
     return blocks
+
+
+MANIFESTS = re.compile(r"(^|/)(Cargo\.toml|Cargo\.lock|go\.mod|package\.json"
+                       r"|pyproject\.toml|setup\.py|requirements[^/]*\.txt"
+                       r"|\.gitmodules|CMakeLists\.txt)$")
+DEPENDENTS_COUNT = re.compile(r"([\d,]+)\s*(Repositor(?:y|ies)|Packages?)\s*</a>")
+DEPENDENTS = {}
+
+
+def _repo_url(url, org, name):
+    url = (url or "").lower().rstrip("/")
+    url = re.sub(r"\.git$", "", url)
+    return url.endswith(f"github.com/{org}/{name}".lower())
+
+
+def dependents_block(org, name):
+    """Why a repository under the star limit still is not independent, or
+    None. Reads only for repositories with a pull request ready to merge, and
+    once per run: bpf-oci (a crate ecli builds on) and rust-struct-bindgen
+    (a git dependency of a wasm-bpf pull request) have no submodule user, so
+    the star and submodule test alone listed them for a self-merge. A check
+    that cannot be read counts as a dependent, so the merge stays with a
+    maintainer rather than happen on a guess."""
+    if name in DEPENDENTS:
+        return DEPENDENTS[name]
+    found, unread = [], []
+    status, body = fetch(f"https://github.com/{org}/{name}/network/dependents")
+    if status == 200:
+        for count, kind in DEPENDENTS_COUNT.findall(body.decode("utf-8", "replace")):
+            if int(count.replace(",", "")):
+                found.append(f"dependents page: {count} {kind.lower()}")
+    else:
+        unread.append("dependents page")
+    registries = [
+        ("crates.io", f"https://crates.io/api/v1/crates?per_page=50&q={urllib.parse.quote(name)}",
+         lambda d: [(c["name"], c.get("repository")) for c in d.get("crates", [])]),
+        ("npm", f"https://registry.npmjs.org/{urllib.parse.quote(name)}",
+         lambda d: [(d.get("name"), (d.get("repository") or {}).get("url")
+                     if isinstance(d.get("repository"), dict) else d.get("repository"))]),
+        ("PyPI", f"https://pypi.org/pypi/{urllib.parse.quote(name)}/json",
+         lambda d: [((d.get("info") or {}).get("name"), u) for u in
+                    ((d.get("info") or {}).get("project_urls") or {}).values()]
+                   + [((d.get("info") or {}).get("name"), (d.get("info") or {}).get("home_page"))]),
+    ]
+    for registry, url, packages in registries:
+        status, body = fetch(url)
+        if status == 404:
+            continue
+        if status != 200:
+            unread.append(registry)
+            continue
+        try:
+            names = sorted({n for n, u in packages(json.loads(body)) if _repo_url(u, org, name)})
+        except (ValueError, AttributeError, TypeError):
+            unread.append(registry)
+            continue
+        if names:
+            found.append(f"published on {registry} as {', '.join(names)}")
+    users = set()
+    hits = gh(["api", "-X", "GET", "search/code", "-f",
+               f'q="{org}/{name}" org:{org}', "--jq",
+               "[.items[] | {repo: .repository.name, path: .path}]"], allow_fail=True)
+    if hits is None:
+        unread.append("code search")
+    for h in hits or []:
+        if h["repo"].lower() != name.lower() and MANIFESTS.search(h["path"]):
+            users.add(f"{h['repo']}/{h['path']}")
+    prs = gh(["api", "-X", "GET", "search/issues", "-f",
+              f"q={name} org:{org} is:pr is:open", "--jq",
+              "[.items[] | {repo: (.repository_url | split(\"/\") | last), n: .number}]"],
+             allow_fail=True)
+    if prs is None:
+        unread.append("pull request search")
+    for pr in prs or []:
+        if pr["repo"].lower() == name.lower():
+            continue
+        files = gh_lines(["api", "--paginate",
+                          f"repos/{org}/{pr['repo']}/pulls/{pr['n']}/files",
+                          "--jq", ".[] | {path: .filename, patch: (.patch // \"\")}"],
+                         allow_fail=True) or []
+        if any(MANIFESTS.search(f["path"]) and f"{org}/{name}".lower() in f["patch"].lower()
+               for f in files):
+            users.add(f"{pr['repo']}#{pr['n']}")
+    if users:
+        found.append("used by " + ", ".join(sorted(users)))
+    if unread:
+        found.append("dependents unreadable: " + ", ".join(unread))
+    DEPENDENTS[name] = "; ".join(found) or None
+    return DEPENDENTS[name]
 
 
 RUN_FAILED = {"failure", "timed_out", "startup_failure"}
@@ -994,6 +1087,8 @@ def main():
                        + ("" if p["writable"] else ", branch not writable")))
         if count == 0 and p["ready"]:
             if p["merge_block"] is None:
+                p["merge_block"] = blocks[p["repo"]] = dependents_block(args.org, p["repo"])
+            if p["merge_block"] is None:
                 out["pr_merge_small_repo"].append(p["item"])
             else:
                 out["pr_ready_for_maintainer"].append(
@@ -1047,7 +1142,8 @@ def main():
     info = sum(len(worklist[k]) for k, level in CATEGORIES if level == "INFO")
     print(f"warn_total: {warn} info_total: {info}")
     print(f"INFO self_merge_repositories: {len(worklist['self_merge_repositories'])} "
-          f"(under {SELF_MERGE_STARS} stars, no submodule of another repository)")
+          f"(under {SELF_MERGE_STARS} stars, no submodule of another repository, "
+          f"no dependents where a pull request was ready)")
     t = growth["totals"]
     since = f" since {growth['since']}" if growth["since"] else ""
     change = (f" ({t['stars_delta']:+d} stars, {t['forks_delta']:+d} forks{since})"
