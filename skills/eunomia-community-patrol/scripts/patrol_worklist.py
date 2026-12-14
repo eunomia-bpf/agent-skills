@@ -11,9 +11,10 @@ WARN  the patrol works every item in this run: the operator's latest comments
       their base (rebase them), workflow runs waiting for approval or queued
       for hours, offline self-hosted runners, workflows GitHub disabled for
       inactivity, secret, code and dependency alerts, reported bugs with
-      neither a fix pull request nor a `false positive` label, pull requests
-      without a patrol review of their head, unresolved review threads on the
-      patrol's own pull requests, ready pull requests in small independent
+      neither a fix pull request nor a `false positive` label, requested
+      features without a linked pull request, pull requests without a patrol
+      review of their head, unresolved review threads on the patrol's own
+      pull requests, ready pull requests in small independent
       repositories (the patrol merges them), authors silent for two weeks,
       issues, pull requests and Discussions whose last word is not a
       maintainer's, and broken site pages.
@@ -114,6 +115,8 @@ BUG_WORDS = re.compile(
     r"|broken|does not work|doesn't work|not working|wrong|incorrect|leak)\b",
     re.I,
 )
+FEATURE_LABEL = re.compile(r"enhancement|feature", re.I)
+FEATURE_TITLE = re.compile(r"^\s*\[?(feature|feat|feature request|rfe)\b", re.I)
 FAILING = {"FAILURE", "ERROR"}
 QUEUED_STALE = dt.timedelta(hours=6)
 RELEASE_STALE = dt.timedelta(days=90)
@@ -155,6 +158,7 @@ CATEGORIES = [
     ("code_scanning_open", "WARN"),
     ("alerts_open", "WARN"),
     ("bug_unresolved", "WARN"),
+    ("feature_unresolved", "WARN"),
     ("pr_needs_review", "WARN"),
     ("pr_verdict_missing", "WARN"),
     ("pr_not_ready", "WARN"),
@@ -682,6 +686,12 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
         if bug_like and not linked and not (labels & RESOLVED_LABELS):
             key = "bug_fixed_awaiting_close" if labels & FIXED_LABELS else "bug_unresolved"
             out[key].append(item)
+        # A requested feature also ends with a pull request linked from its
+        # issue (operator, 2026-12-14); a bug-like issue is counted above.
+        elif (not bug_like and not linked
+              and (any(FEATURE_LABEL.search(l) for l in labels)
+                   or FEATURE_TITLE.search(issue["title"]))):
+            out["feature_unresolved"].append(item)
         if not labels:
             out["issue_unlabeled"].append(item)
         last = (issue["lastComment"]["nodes"] or [None])[0]
