@@ -324,7 +324,8 @@ query($org: String!, $repo: String!, $after: String) {
         author { __typename login } authorAssociation
         labels(first: 20) { nodes { name } }
         closedByPullRequestsReferences(first: 5, includeClosedPrs: true) {
-          nodes { number state }
+          nodes { number state updatedAt author { login }
+                  labels(first: 20) { nodes { name } } }
         }
         lastComment: comments(last: 1) { nodes {
           author { __typename login } authorAssociation body createdAt } }
@@ -411,6 +412,24 @@ def parse_time(value):
 
 def login(node):
     return (node.get("author") or {}).get("login")
+
+
+STALLED_VERDICTS = {"ai review: design problem", "ai review: not recommended"}
+
+
+def fix_pr_counts(pr, patrol, now):
+    """Whether a pull request linked from an issue still delivers it: merged,
+    the patrol's own and open, or another author's open one that is active
+    (touched within 14 days) and not judged a design problem or obsolete."""
+    if pr["state"] == "MERGED":
+        return True
+    if pr["state"] != "OPEN":
+        return False
+    if login(pr) == patrol:
+        return True
+    labels = {l["name"].lower() for l in pr["labels"]["nodes"]}
+    return (not labels & STALLED_VERDICTS
+            and now - parse_time(pr["updatedAt"]) <= dt.timedelta(days=14))
 
 
 def by_patrol(node, patrol):
@@ -847,7 +866,13 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
                 "title": issue["title"][:90], "author": author,
                 "labels": sorted(labels)}
         bug_like = any(BUG_LABEL.search(l) for l in labels) or BUG_WORDS.search(issue["title"])
-        linked = issue["closedByPullRequestsReferences"]["nodes"]
+        # A closed pull request, or another author's stalled or rejected one,
+        # does not settle a reported bug or feature (SKILL.md).
+        refs = issue["closedByPullRequestsReferences"]["nodes"]
+        linked = [p for p in refs if fix_pr_counts(p, patrol, now)]
+        if refs and not linked:
+            item["detail"] = "linked only: " + ", ".join(
+                f"#{p['number']} {p['state'].lower()} by {login(p)}" for p in refs)
         if bug_like and not linked and not (labels & RESOLVED_LABELS):
             key = "bug_fixed_awaiting_close" if labels & FIXED_LABELS else "bug_unresolved"
             out[key].append(item)
