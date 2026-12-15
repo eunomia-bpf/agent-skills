@@ -219,14 +219,20 @@ another passage reads differently, these sections apply.
   Every such pull request the worklist lists as
   conflicting (`pr_conflicting`) is rebased onto its current base in the run
   that sees it, and so is a pull request behind its base whose verdict is
-  ready to merge (`pr_behind_base`), so that a maintainer merges it on a
-  current base. A pull request that is only behind its base, without
-  conflicts and not yet ready to merge, is left as it is
+  ready to merge when the base requires an up-to-date branch (classic
+  protection's "Require branches to be up to date before merging" or a
+  ruleset's strict status checks; `pr_behind_base`), because GitHub merges
+  it only after that update. Every other pull request that is only behind
+  its base, without conflicts, is left as it is, ready to merge or not
   (`pr_behind_base_waiting`, INFO): GitHub merges it without a rebase, and
-  every rebase reruns its whole CI (in bpftime about 13 workflows, 148 of
+  every rebase reruns its whole CI (in bpftime 16 workflows, 148 of
   them example jobs). On 2026-11-16 rebasing every behind-base pull request
   after each merge to master created about 550 runs in three hours, and no
-  pull request's CI could finish. Rebase when the head branch
+  pull request's CI could finish. On 2026-12-15 rebasing every ready pull
+  request after each merge to master put about 20 heads, some 260 runs, into
+  the queue at once (17:47 and 19:47 UTC), while bpftime's master does not
+  require an up-to-date branch; the operator asked for faster CI the same
+  evening: “顺便看看ci能不能更快推进一下”. Rebase when the head branch
   is writable (the patrol's own branches, branches in `eunomia-bpf`, fork
   branches that allow maintainer edits). Without conflicts, use GitHub's
   rebase update (`gh pr update-branch <number> --rebase -R eunomia-bpf/<repo>`).
@@ -326,7 +332,8 @@ priority item.
      operator's latest comments on closed issues and pull requests (an
      unmarked `yunwei37` comment after a merge or close, often a follow-up
      request), failing default branches, failing pull request CI, conflicting pull requests,
-     pull requests ready to merge but behind their base (rebase them),
+     pull requests ready to merge but behind a base that requires an
+     up-to-date branch (rebase them),
      workflow runs waiting for
      approval, runs queued for over six hours (missing or offline runner
      capacity), offline self-hosted runners, workflows GitHub disabled for

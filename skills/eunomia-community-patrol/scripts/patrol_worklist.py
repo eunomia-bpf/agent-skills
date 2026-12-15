@@ -7,8 +7,8 @@ lists what needs attention, item by item. Every category has a level:
 
 WARN  the patrol works every item in this run: the operator's latest comments
       on closed issues and pull requests, failing default branches and
-      pull request CI, conflicting pull requests and pull requests behind
-      their base (rebase them), workflow runs waiting for approval or queued
+      pull request CI, conflicting pull requests and pull requests whose
+      base requires an up-to-date branch (rebase them), workflow runs waiting for approval or queued
       for hours, offline self-hosted runners, workflows GitHub disabled for
       inactivity, secret, code and dependency alerts, reported bugs with
       neither a fix pull request nor a `false positive` label, requested
@@ -51,6 +51,7 @@ import base64
 import concurrent.futures
 import datetime as dt
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -471,6 +472,26 @@ def compare(org, repo, base, head, field):
             f"...{urllib.parse.quote(head, safe='/')}?per_page=1")
     data = gh(["api", path, "--jq", f"{{n: .{field}}}"], allow_fail=True)
     return None if data is None else data["n"]
+
+
+@functools.lru_cache(maxsize=None)
+def up_to_date_required(org, repo, base):
+    """Whether GitHub merges into base only a head that is up to date with it.
+
+    Classic branch protection ("Require branches to be up to date before
+    merging") or a ruleset's strict required status checks. Unreadable counts
+    as not required.
+    """
+    branch = urllib.parse.quote(base, safe="")
+    classic = gh(["api", f"repos/{org}/{repo}/branches/{branch}/protection/required_status_checks",
+                  "--jq", "{n: .strict}"], allow_fail=True)
+    if classic and classic["n"]:
+        return True
+    rules = gh(["api", f"repos/{org}/{repo}/rules/branches/{branch}", "--jq",
+                '{n: ([.[] | select(.type == "required_status_checks")'
+                ' | .parameters.strict_required_status_checks_policy] | any)}'],
+               allow_fail=True)
+    return bool(rules and rules["n"])
 
 
 def merge_blocks(org, repos):
@@ -1177,9 +1198,12 @@ def main():
                 unavailable["pull_request_compare"].append(p["repo"])
             continue
         if count > 0 and not p["conflicting"]:
-            # Only a pull request ready to merge is rebased when it is
-            # merely behind: each rebase reruns its whole CI (SKILL.md).
-            key = "pr_behind_base" if p["approved"] else "pr_behind_base_waiting"
+            # A pull request that is merely behind is rebased only when it is
+            # ready to merge and GitHub will not merge it as it is: each
+            # rebase reruns its whole CI (SKILL.md).
+            key = ("pr_behind_base" if p["approved"]
+                   and up_to_date_required(args.org, p["repo"], p["base"])
+                   else "pr_behind_base_waiting")
             out[key].append(dict(
                 p["item"], behind_by=count, writable=p["writable"],
                 detail=f"{count} commits behind {p['base']}"
