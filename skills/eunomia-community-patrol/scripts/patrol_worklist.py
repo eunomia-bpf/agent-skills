@@ -96,6 +96,9 @@ NOT_READY_LABELS = {"AI review: merge after CI", "AI review: needs fixes",
                     "AI review: design problem", "AI review: not recommended",
                     "AI review: discussion"}
 VERDICT_LABELS = NOT_READY_LABELS | {READY_LABEL}
+# Every open pull request carries exactly one (SKILL.md, Priority labels).
+PRIORITIES = ("high", "medium", "low")
+PRIORITY_LABELS = {f"priority: {p}": p for p in PRIORITIES}
 
 
 def first_line(node):
@@ -173,6 +176,7 @@ CATEGORIES = [
     ("feature_unresolved", "WARN"),
     ("pr_needs_review", "WARN"),
     ("pr_verdict_missing", "WARN"),
+    ("pr_priority_missing", "WARN"),
     ("pr_not_ready", "WARN"),
     ("pr_threads_awaiting_patrol", "WARN"),
     ("pr_merge_small_repo", "WARN"),
@@ -806,6 +810,11 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
         head_reviews = [r for r in patrol_reviews
                         if (r.get("commit") or {}).get("oid") == pr["headRefOid"]]
         labels = {l["name"] for l in (pr.get("labels") or {}).get("nodes", [])}
+        marked = sorted(PRIORITY_LABELS[l] for l in labels & PRIORITY_LABELS.keys())
+        item["priority"] = marked[0] if len(marked) == 1 else "missing"
+        if len(marked) != 1:
+            out["pr_priority_missing"].append(dict(
+                item, detail=f"priority labels: {', '.join(marked) or 'none'}"))
         last = (pr["lastComment"]["nodes"] or [None])[0]
         # The verdict that stands: the latest patrol review or comment that
         # opens with one.
@@ -1150,7 +1159,8 @@ def growth_report(repos, traffic, previous):
 
 def describe(item):
     ref = item["repo"] + (f"#{item['number']}" if "number" in item else "")
-    parts = [ref, item.get("title", ""), item.get("detail", ""), item["url"]]
+    prio = f"[priority {item['priority']}]" if "priority" in item else ""
+    parts = [ref, prio, item.get("title", ""), item.get("detail", ""), item["url"]]
     return " ".join(p for p in parts if p)
 
 
@@ -1275,8 +1285,10 @@ def main():
                 "self_merge_repositories": sorted(n for n, b in blocks.items() if b is None),
                 "unavailable": {k: sorted(v) for k, v in sorted(unavailable.items())},
                 "growth": growth,
-                **{k: sorted(v, key=lambda i: (i["repo"], i.get("number", 0),
-                                               i.get("title", "")))
+                # Pull requests by priority first: high, medium, low, missing.
+                **{k: sorted(v, key=lambda i: (
+                    (PRIORITIES + ("missing",)).index(i.get("priority", "high")),
+                    i["repo"], i.get("number", 0), i.get("title", "")))
                    for k, v in totals.items()}}
     if args.json:
         with open(args.json, "w", encoding="utf-8", newline="\n") as fh:

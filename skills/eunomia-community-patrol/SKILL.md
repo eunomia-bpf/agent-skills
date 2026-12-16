@@ -340,7 +340,8 @@ priority item.
      inactivity, secret, code and dependency alerts, reported bugs with
      neither a fix pull request nor a `false positive` label, pull requests
      without a patrol review of their head, reviews without their verdict
-     line or label, pull requests the patrol's last verdict found not ready to
+     line or label, pull requests without exactly one priority label (label
+     them, **Priority labels**), pull requests the patrol's last verdict found not ready to
      be merged (fix them, **Review verdicts**), unresolved review threads on the
      patrol's own pull requests, merge-ready pull requests in small
      independent repositories (merge them under **Merging**), authors silent
@@ -763,6 +764,31 @@ patrol authored; it reviews that revision like any other.
 Before every write, verify scope, repository policy, and that the action is not
 a duplicate. Treat this list as exhaustive. Do not perform other writes such as
 changing assignees or milestones.
+
+### Priority labels
+
+Operator, 2026-12-16, verbatim:
+
+> “我觉得社区巡检skills里面要要求 pr 标记 priority，不然太乱了”
+
+> “然后全部补充标记”
+
+Every open pull request in the organization carries exactly one priority
+label, whoever opened it, drafts included. The patrol adds it the first time
+it sees the pull request and changes it when the pull request's purpose
+changes. A repository that lacks the label gets it, with the colour below.
+
+| Label | Colour | For |
+| --- | --- | --- |
+| `priority: high` | `d73a4a` | a security fix, including a dependency bump that fixes an advisory; a fix for a failing default branch, release or CI; a fix for a crash, a hang, data loss, a regression or a bug a user reported; a change a release or another open pull request waits on |
+| `priority: medium` | `fbca04` | other bug fixes, new features, new tutorial lessons and examples, behavior or API changes, performance changes |
+| `priority: low` | `0e8a16` | documentation of what exists, tests only, refactors and cleanups that keep behavior, dependency bumps without an advisory, build, CI and tooling changes that fix nothing broken, experiments |
+
+A pull request that fits two rows takes the higher one. The worklist lists a
+pull request with no priority label, or more than one, as
+`pr_priority_missing`, prints each pull request with its priority, and
+sorts every category high, medium, low, then missing; the patrol works the
+items of a category in that order.
 
 ### Repository rules: decisions file, pull request template, contributor rules
 
