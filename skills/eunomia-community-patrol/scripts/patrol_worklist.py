@@ -263,6 +263,19 @@ def gh_lines(args, allow_fail=False):
     return [json.loads(line) for line in out.splitlines() if line.strip()]
 
 
+_ORG_ALERTS = {}
+
+
+def org_dependabot_alerts(org):
+    """Open Dependabot alerts of the whole organization, fetched once."""
+    if org not in _ORG_ALERTS:
+        _ORG_ALERTS[org] = gh_lines(
+            ["api", "--paginate", "--jq", ".[]",
+             f"orgs/{org}/dependabot/alerts?state=open&per_page=100"],
+            allow_fail=True)
+    return _ORG_ALERTS[org]
+
+
 def graphql(query, **variables):
     args = ["api", "graphql", "-f", f"query={query}"]
     for key, value in variables.items():
@@ -1010,6 +1023,12 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
     alerts = gh_lines(["api", "--paginate", "--jq", ".[]",
                        f"repos/{org}/{name}/dependabot/alerts?state=open&per_page=100"],
                       allow_fail=True)
+    if alerts is None:
+        # A repository with Dependabot alerts disabled answers 403 here, yet
+        # the alerts it raised before stay open and the organization endpoint
+        # still lists them (ActPlane: 78 on 2026-12-16).
+        alerts = [a for a in org_dependabot_alerts(org) or []
+                  if (a.get("repository") or {}).get("name") == name] or None
     if alerts is None:
         unavailable.add("dependency_alerts")
     # An alert outlives a deleted manifest; it is no live vulnerability then.
