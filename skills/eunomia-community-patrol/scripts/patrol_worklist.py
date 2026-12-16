@@ -1241,6 +1241,14 @@ def main():
                 p["item"], behind_by=count, writable=p["writable"],
                 detail=f"{count} commits behind {p['base']}"
                        + ("" if p["writable"] else ", branch not writable")))
+            # GitHub merges a ready head that is only behind a base without
+            # the up-to-date requirement, so a maintainer can merge it as is.
+            # The patrol's own merges still need a head that is not behind.
+            if (key == "pr_behind_base_waiting" and p["ready"]
+                    and p["merge_block"] is not None):
+                out["pr_ready_for_maintainer"].append(dict(
+                    p["item"], detail=f"{p['merge_block']}; {count} commits "
+                                      f"behind {p['base']}, no rebase needed"))
         if count == 0 and p["ready"]:
             if p["merge_block"] is None:
                 p["merge_block"] = blocks[p["repo"]] = dependents_block(args.org, p["repo"])
