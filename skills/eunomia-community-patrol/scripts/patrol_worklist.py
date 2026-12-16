@@ -383,15 +383,19 @@ OPERATOR_WINDOW = dt.timedelta(days=14)
 MARK_SINCE = dt.datetime(2026, 11, 13, 7, 20, tzinfo=dt.timezone.utc)
 
 
-def operator_comments_on_closed(org, patrol, now):
+def operator_comments_on_closed(org, patrol, now, scope):
     """Closed issues and pull requests whose latest comment is the operator's
-    (open ones already land in the awaiting-reply lists)."""
+    (open ones already land in the awaiting-reply lists). The search covers the
+    whole organization, so keep only repositories in `scope` (the public,
+    non-archived, non-fork ones the sweep scans)."""
     since = (now - OPERATOR_WINDOW).date().isoformat()
     query = f"org:{org} commenter:{patrol} is:closed updated:>={since}"
     items, after = [], None
     while True:
         page = graphql(CLOSED_COMMENTED, q=query, after=after)["search"]
         for node in page["nodes"]:
+            if node["repository"]["name"] not in scope:
+                continue
             last = ((node.get("lastComment") or {}).get("nodes") or [None])[0]
             # A marked review submitted after the comment answers it too: the
             # patrol answers on a pull request through its review of the head.
@@ -1244,7 +1248,7 @@ def main():
             totals[key].extend(value)
     try:
         totals["operator_comment_unanswered"] = operator_comments_on_closed(
-            args.org, args.patrol, now)
+            args.org, args.patrol, now, {r["name"] for r in repos})
     except Exception as exc:  # report, never hide, a failed search
         errors["operator_comment_search"] = str(exc)
     org_runners = gh(["api", f"orgs/{args.org}/actions/runners?per_page=100"],
