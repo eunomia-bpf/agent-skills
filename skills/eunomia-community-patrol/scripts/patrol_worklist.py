@@ -495,6 +495,19 @@ def compare(org, repo, base, head, field):
     return None if data is None else data["n"]
 
 
+def settle_mergeable(org, repo, number, attempts=6, pause=5):
+    """MERGEABLE, CONFLICTING or UNKNOWN once GitHub has computed it."""
+    for attempt in range(attempts):
+        data = gh(["api", f"repos/{org}/{repo}/pulls/{number}",
+                   "--jq", "{m: .mergeable}"], allow_fail=True)
+        value = None if data is None else data["m"]
+        if value is not None:
+            return "MERGEABLE" if value else "CONFLICTING"
+        if attempt + 1 < attempts:
+            time.sleep(pause)
+    return "UNKNOWN"
+
+
 @functools.lru_cache(maxsize=None)
 def up_to_date_required(org, repo, base):
     """Whether GitHub merges into base only a head that is up to date with it.
@@ -899,6 +912,10 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
                 dict(item, detail=f"{len(waiting)} unresolved threads"))
         pending.append({
             "item": item, "base": pr["baseRefName"], "headsha": pr["headRefOid"],
+            "mergeable": pr["mergeable"],
+            # ready apart from mergeability, for a head GitHub has not settled
+            "ready_if_mergeable": (not pr["isDraft"] and state == "SUCCESS"
+                                   and approved and not open_threads),
             "conflicting": pr["mergeable"] == "CONFLICTING",
             "writable": not pr["isCrossRepository"] or pr["maintainerCanModify"],
             "merge_block": merge_block,
@@ -1218,6 +1235,27 @@ def main():
             unavailable.setdefault(check, []).append(name)
         pending += [dict(p, repo=name) for p in prs]
         log(f"[{len(results)}/{len(repos)}] {name}: {len(prs)} PRs")
+
+    # GitHub computes mergeability lazily and answers UNKNOWN for every open
+    # pull request of a base that just moved (several merges to bpftime's
+    # master during the 2026-12-16 23:23Z scan left ~40 pull requests UNKNOWN:
+    # none counted as conflicting or ready). Asking starts the computation, so
+    # ask again until it settles; one that never does is reported, not dropped.
+    unsettled = [p for p in pending if p["mergeable"] == "UNKNOWN"]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        settled = list(pool.map(
+            lambda p: settle_mergeable(args.org, p["repo"], p["item"]["number"]),
+            unsettled))
+    for p, value in zip(unsettled, settled):
+        if value == "UNKNOWN":
+            unavailable.setdefault("mergeability", []).append(
+                f"{p['repo']}#{p['item']['number']}")
+            continue
+        p["mergeable"] = value
+        p["conflicting"] = value == "CONFLICTING"
+        p["ready"] = value == "MERGEABLE" and p["ready_if_mergeable"]
+        if p["conflicting"]:
+            results[p["repo"]]["pr_conflicting"].append(p["item"])
 
     # Second phase: how far every open pull request is behind its base.
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
