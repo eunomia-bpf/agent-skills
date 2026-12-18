@@ -1217,6 +1217,7 @@ def main():
     blocks = merge_blocks(args.org, repos)
     # bpftime has a patrol run of its own beside the all-repository run
     # (SKILL.md): it scans with --only bpftime, the other with --skip bpftime.
+    all_repos = repos
     if args.only:
         repos = [r for r in repos if r["name"] in args.only]
         args.no_site = True
@@ -1336,7 +1337,9 @@ def main():
     site_pool.shutdown()
 
     levels = dict(CATEGORIES)
-    growth = growth_report(repos, traffic, previous)
+    # Stars and forks of a --skip repository still count in the organization's
+    # totals; its 14-day views come from its own run.
+    growth = growth_report(repos if args.only else all_repos, traffic, previous)
     worklist = {"generated": now.isoformat(timespec="seconds"), "org": args.org,
                 "repositories": len(repos), "site_pages": pages,
                 "scan_errors": errors, "levels": levels,
