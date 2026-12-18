@@ -1192,6 +1192,11 @@ def main():
     ap.add_argument("--previous", help="an earlier --json output, for growth changes")
     ap.add_argument("--json", help="write the full worklist here")
     ap.add_argument("--markdown", action="store_true", help="print every item")
+    ap.add_argument("--only", action="append", default=[], metavar="REPO",
+                    help="scan only this repository (repeatable); the site and the"
+                         " organization's runners are left to the full run")
+    ap.add_argument("--skip", action="append", default=[], metavar="REPO",
+                    help="leave this repository out (repeatable)")
     args = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1210,6 +1215,13 @@ def main():
             break
         after = page["pageInfo"]["endCursor"]
     blocks = merge_blocks(args.org, repos)
+    # bpftime has a patrol run of its own beside the all-repository run
+    # (SKILL.md): it scans with --only bpftime, the other with --skip bpftime.
+    if args.only:
+        repos = [r for r in repos if r["name"] in args.only]
+        args.no_site = True
+    repos = [r for r in repos if r["name"] not in args.skip]
+    blocks = {r["name"]: blocks[r["name"]] for r in repos}
 
     site_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     site_future = None if args.no_site else site_pool.submit(check_site, args.site)
@@ -1307,9 +1319,9 @@ def main():
             args.org, args.patrol, now, {r["name"] for r in repos})
     except Exception as exc:  # report, never hide, a failed search
         errors["operator_comment_search"] = str(exc)
-    org_runners = gh(["api", f"orgs/{args.org}/actions/runners?per_page=100"],
-                     allow_fail=True)
-    if org_runners is None:
+    org_runners = None if args.only else gh(
+        ["api", f"orgs/{args.org}/actions/runners?per_page=100"], allow_fail=True)
+    if org_runners is None and not args.only:
         unavailable["organization_runners"] = [args.org]
     for r in (org_runners or {}).get("runners", []):
         if r["status"] != "online":
