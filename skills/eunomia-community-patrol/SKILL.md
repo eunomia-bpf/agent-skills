@@ -144,6 +144,10 @@ Operator, 2026-12-14, verbatim:
 
 > “去看看有没有啥没解决的，确保都解决掉。”
 
+Operator, 2026-12-18, verbatim:
+
+> “社区 review 也多个并行”
+
 This section and the meta rule above come before every other rule in this
 skill, the automation prompt, the duty prompt and the local memory. Where
 another passage reads differently, these sections apply.
@@ -385,6 +389,32 @@ the missing authorization. Record the blocker and continue only with safe,
 read-only work elsewhere in scope.
 
 ## Inspect Every Item
+
+### Parallel PR reviews and CI triage
+
+When two or more open pull requests need review, CI failure diagnosis, or
+follow-up in the same run, fan out multiple parallel review subagents in a
+single turn (typically 4–8 concurrent review subagents, each assigned disjoint
+pull request numbers so two subagents never review or comment on the same pull
+request) instead of reviewing pull requests one by one.
+
+- **Read-only git inspection without working-tree contention**: parallel review
+  subagents inspect diffs and files through ref-specific fetches
+  (`git fetch origin +refs/pull/<n>/head:refs/remotes/pr/<n>`) and git object
+  commands (`git merge-base`, `git diff`, `git show`, `gh pr view`,
+  `gh pr diff`, `gh run view --log-failed`) without switching branches or
+  modifying the shared working tree under `/workspaces/patrol-repositories/<repo>`.
+- **Parallel publishing and no idle waits**: each review subagent may publish
+  reviews and verdict comments directly for its own assigned pull requests
+  (following **Review verdicts** and ending with `*AI patrol review*`), or
+  return structured findings for immediate publication. Never sit idle waiting
+  for one pull request's build or CI while other pull requests still await
+  review.
+- **Serialize only per-repo working-tree mutations**: operations that check out
+  branches or build in `/tmp/patrol-build/<repo>` (local builds/tests, rebases,
+  pushes) stay serialized within the same repository, while different
+  repositories may still build or fix in parallel.
+
 
 Check:
 
@@ -1164,8 +1194,10 @@ Append the run summary to the local memory and keep only the latest ten run
 summaries there; move older ones into `memory-archive-<date>.md` in the same
 directory (moved, never deleted). Do not commit or publish the memory.
 
-Keep one clone per repository under `/workspaces/patrol-repositories/<repo>`,
-switching branches inside it for each pull request. Before removing a second
+Keep one clone per repository under `/workspaces/patrol-repositories/<repo>`: parallel
+read-only pull request reviews read fetched PR refs (`git diff`/`git show`)
+without switching branches, and only local checkouts/builds switch branches
+serially inside that clone. Before removing a second
 clone of the same repository, confirm it has no unpushed commits and no local
 changes; a clone with either stays until its work is pushed. Never store a
 token in a git remote URL.
