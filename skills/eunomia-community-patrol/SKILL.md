@@ -313,29 +313,6 @@ another passage reads differently, these sections apply.
   `services/agent-duties/duties.yaml`) under a local lock, so runs never
   overlap: a trigger that finds a run still working exits as `already_active`.
   A manual run does not skip the next scheduled one.
-- **Multi-way sharded `eunomia-bpf/bpftime` runs** (operator, 2026-12-19,
-  verbatim: “让许多路并行巡检”): `bpftime` is patrolled concurrently by six
-  disjoint `*/10 * * * *` runs (`shard 0/6` through `shard 5/6`), each behind
-  its own state directory and lock so all six run simultaneously alongside the
-  all-repository run:
-  - `shard 0/6` (`eunomia-community-patrol-bpftime`) owns open `bpftime` pull
-    requests with `number % 6 == 0`, plus `bpftime` default-branch CI, open
-    issues, and build-tree work.
-  - `shard 1/6` through `shard 5/6` (`eunomia-community-patrol-bpftime-1..5`)
-    each own strictly open `bpftime` pull requests with `number % 6 == k`
-    (never touch PRs outside their modulo shard, so concurrent runs never
-    duplicate comments or edits).
-  - **Fast start for sharded PR runs**: do not block for minutes running the
-    full `patrol_worklist.py` scan before reviewing. Fetch the open PR list
-    once (`gh pr list --repo eunomia-bpf/bpftime --state open --limit 150
-    --json number,headRefOid,headRefName,mergeable,labels,author,title,isDraft`),
-    filter to `number % 6 == k`, prioritize PRs whose current head has no
-    `*AI patrol review*`, failing CI, or conflicts, and immediately fan out
-    disjoint review subagents reading git objects from a read-only fetch
-    (`git diff`/`git show`) rather than polling per-file GitHub REST endpoints.
-  - **No long `sleep` polling loops**: inspect live CI status, diagnose/fix or
-    re-trigger failures, publish verdicts, and move on; the 10-minute cadence
-    checks again automatically.
 - `eunomia-bpf/bpftime` has a run of its own that works at the same time
   (operator, 2026-12-18, verbatim: “并行巡检 bpftime的”). The duty
   `eunomia-community-patrol-bpftime` runs every hour at minute 53 UTC under
