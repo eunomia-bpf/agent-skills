@@ -313,18 +313,6 @@ another passage reads differently, these sections apply.
   `services/agent-duties/duties.yaml`) under a local lock, so runs never
   overlap: a trigger that finds a run still working exits as `already_active`.
   A manual run does not skip the next scheduled one.
-- `eunomia-bpf/bpftime` has a run of its own that works at the same time
-  (operator, 2026-12-18, verbatim: “并行巡检 bpftime的”). The duty
-  `eunomia-community-patrol-bpftime` runs every hour at minute 53 UTC under
-  its own lock, with `$STATE` `/workspaces/.agent-state/eunomia-community-patrol-bpftime`,
-  and runs the worklist with `--only bpftime`: it works bpftime's items alone,
-  with the review subagents of **Parallel PR reviews and CI triage** across
-  every bpftime pull request whose head has no patrol review. The
-  all-repository run passes `--skip bpftime` and leaves bpftime's items, its
-  clone and its build tree to that run. The local memory and run summaries of
-  the bpftime run live under its own `$STATE`; the organization's runners,
-  the site and the operator's pull requests outside the organization stay
-  with the all-repository run.
 - Each run starts a fresh Agent session. Continuity comes from the worklist,
   GitHub itself and the latest run summaries in the local memory, never from a
   long conversation.
@@ -340,9 +328,7 @@ priority item.
    "$STATE/worklist-end.json" --json "$STATE/worklist-start.json"` from this
    skill directory (`$STATE` is
    `/workspaces/.agent-state/eunomia-community-patrol`; `--previous` is the
-   last run's end worklist, for the growth change). The all-repository run
-   adds `--skip bpftime`; the bpftime run adds `--only bpftime` and uses its
-   own `$STATE` (see the duty above). It walks every public
+   last run's end worklist, for the growth change). It walks every public
    repository through the GitHub API, and every page of the eunomia.dev
    sitemap, and lists item by item what the meta rule and the Highest
    Priority section require. Each category carries a level:
@@ -1178,7 +1164,7 @@ mark.
 ## Report and Persist
 
 End every run by running `scripts/patrol_worklist.py --json
-"$STATE/worklist-end.json"` again, with the run's `--only` or `--skip`. The report opens with each worklist count at
+"$STATE/worklist-end.json"` again. The report opens with each worklist count at
 the start and at the end of the run.
 
 Write a concise, actionable Chinese report that includes:
