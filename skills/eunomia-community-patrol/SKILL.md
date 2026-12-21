@@ -750,6 +750,21 @@ verdict on the head the comment speaks about, one of six:
 
 1. The lines after the verdict say what still has to happen before the head
    can be merged and who does it; what the patrol can fix, it fixes (below).
+   Every blocking finding for a `needs fixes`, `design problem`, or `discussion`
+   verdict must also be posted as an individual inline review comment via the
+   Pull Request Reviews API (`path`, `line`, `side: "RIGHT"`, or
+   `subject_type: "file"` when no diff line applies), prefixed with
+   `Needs resolution:` and ending with `*AI patrol review*`, so repository
+   branch protection (`Require conversation resolution before merging`) blocks
+   merging until every comment is read and resolved — including on pull requests
+   opened by `yunwei37` where GitHub rejects `REQUEST_CHANGES`. Non-blocking
+   notes and `ready to merge` / `ready to merge once CI is green` verdicts stay
+   in the review body without creating blocking threads.
+   A pull request is ready to merge only after it has gone through at least one
+   full review round covering its current head commit (and at least a second
+   verification round whenever an earlier round raised `Needs resolution:`
+   threads), with every thread either verified fixed and resolved by the patrol
+   or explicitly answered and resolved.
 2. The review's GitHub state matches the table. GitHub refuses approve and
    request-changes from a pull request's own author, so on pull requests
    opened from `yunwei37` (the account the patrol posts as) the review is a
