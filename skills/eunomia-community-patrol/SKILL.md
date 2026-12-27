@@ -393,10 +393,12 @@ read-only work elsewhere in scope.
 ### Parallel PR reviews and CI triage
 
 When two or more open pull requests need review, CI failure diagnosis, or
-follow-up in the same run, fan out multiple parallel review subagents in a
-single turn (typically 4–8 concurrent review subagents, each assigned disjoint
-pull request numbers so two subagents never review or comment on the same pull
-request) instead of reviewing pull requests one by one.
+follow-up in the same run, fan out parallel review subagents in a single turn
+(at most 5 concurrent review subagents, each assigned disjoint pull request
+numbers so two subagents never review or comment on the same pull request)
+instead of reviewing pull requests one by one. Quality before volume: the cap
+is the operator's (2026-12-26: “最大併發也要改成 5 要保證質量而不是大量”); the eunomia.dev checkout
+enforces it through `.omp/config.yml` (`task.maxConcurrency`).
 
 - **Read-only git inspection without working-tree contention**: parallel review
   subagents inspect diffs and files through ref-specific fetches
