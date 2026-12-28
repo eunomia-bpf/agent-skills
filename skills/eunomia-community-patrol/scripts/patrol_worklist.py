@@ -1205,9 +1205,9 @@ def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     global PATROL_LOGINS
-    me = gh(["api", "user", "--jq", ".login"], allow_fail=True)
-    if me:
-        PATROL_LOGINS = {str(me).strip()}
+    me = gh(["api", "user"], allow_fail=True) or {}
+    if me.get("login"):
+        PATROL_LOGINS = {me["login"]}
     now = dt.datetime.now(dt.timezone.utc)
     started = time.monotonic()
     previous = None
