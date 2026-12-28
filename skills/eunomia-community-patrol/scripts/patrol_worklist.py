@@ -436,6 +436,15 @@ def login(node):
     return (node.get("author") or {}).get("login")
 
 
+# The patrol's token may authenticate as any maintainer in the organization; its
+# own pull requests, reviews and comments are then authored under that login.
+PATROL_LOGINS = set()
+
+
+def patrol_person(person, patrol):
+    return person in ({patrol} | PATROL_LOGINS)
+
+
 STALLED_VERDICTS = {"ai review: design problem", "ai review: not recommended"}
 
 
@@ -447,7 +456,7 @@ def fix_pr_counts(pr, patrol, now):
         return True
     if pr["state"] != "OPEN":
         return False
-    if login(pr) == patrol:
+    if patrol_person(login(pr), patrol):
         return True
     labels = {l["name"].lower() for l in pr["labels"]["nodes"]}
     return (not labels & STALLED_VERDICTS
@@ -457,7 +466,7 @@ def fix_pr_counts(pr, patrol, now):
 def by_patrol(node, patrol):
     """The patrol wrote it: the shared account and the patrol marker."""
     body = (node.get("body") or "").lower()
-    return login(node) == patrol and any(mark in body for mark in PATROL_MARKS)
+    return patrol_person(login(node), patrol) and any(mark in body for mark in PATROL_MARKS)
 
 
 def by_operator(node, patrol):
@@ -889,7 +898,7 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
         # A bot author (Dependabot, Renovate) never answers, so "silent for two
         # weeks" and a replacement pull request mean nothing for it; its
         # pull request is rebased by asking the bot (SKILL.md).
-        if (author != patrol and not is_bot(pr)
+        if (not patrol_person(author, patrol) and not is_bot(pr)
                 and now - max(author_times) > dt.timedelta(days=14)):
             out["pr_author_silent_14d"].append(
                 dict(item, silent_days=(now - max(author_times)).days))
@@ -905,7 +914,7 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
         # to close; elsewhere the threads the operator answered last.
         lasts = [(t["comments"]["nodes"] or [{}])[-1] for t in open_threads]
         waiting = [c for c in lasts
-                   if (author == patrol and not by_patrol(c, patrol))
+                   if (patrol_person(author, patrol) and not by_patrol(c, patrol))
                    or by_operator(c, patrol)]
         if waiting:
             out["pr_threads_awaiting_patrol"].append(
@@ -969,7 +978,7 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
             comments = d["comments"]["nodes"]
             answered = d["isAnswered"] if d["category"]["isAnswerable"] else False
             maintainer_spoke = any(c["authorAssociation"] in MAINTAINER
-                                   or login(c) == patrol for c in comments)
+                                   or patrol_person(login(c), patrol) for c in comments)
             operator_last = bool(comments) and by_operator(comments[-1], patrol)
             if operator_last or (not answered and not maintainer_spoke):
                 out["discussion_unanswered"].append(
@@ -1195,6 +1204,10 @@ def main():
     args = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    global PATROL_LOGINS
+    me = gh(["api", "user", "--jq", ".login"], allow_fail=True)
+    if me:
+        PATROL_LOGINS = {str(me).strip()}
     now = dt.datetime.now(dt.timezone.utc)
     started = time.monotonic()
     previous = None
