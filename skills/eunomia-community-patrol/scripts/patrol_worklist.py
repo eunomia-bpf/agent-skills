@@ -854,7 +854,19 @@ def scan_repo(org, repo, patrol, now, merge_block, growth):
             first = first_line(standing) or ", ".join(sorted(labels & NOT_READY_LABELS))
             out["pr_not_ready"].append(
                 dict(item, detail=first + ("; " + todo if todo else "")))
-        approved = (bool(head_reviews) and is_ready(head_reviews[-1])
+        # The verdict can also be turned from "once CI is green" to "ready"
+        # by a later patrol comment on the same head: a review's commit is
+        # fixed once submitted, so only the newest head review speaks for
+        # the head, and a comment counts when it is later than that review.
+        latest_head_review = max(
+            (r.get("submittedAt") or "" for r in head_reviews), default="")
+        standing_ready = bool(
+            standing is not None and is_ready(standing) and (
+                (standing.get("commit") or {}).get("oid") == pr["headRefOid"]
+                or (last is standing
+                    and (last.get("createdAt") or "") >= latest_head_review)))
+        approved = (bool(head_reviews)
+                    and (is_ready(head_reviews[-1]) or standing_ready)
                     and READY_LABEL in labels and not labels & NOT_READY_LABELS)
         # reviews(last: 40) is a window: on a busy pull request the head
         # review can fall out of it. Read every review of the head through
