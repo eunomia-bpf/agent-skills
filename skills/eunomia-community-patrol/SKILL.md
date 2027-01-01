@@ -392,6 +392,25 @@ read-only work elsewhere in scope.
 
 ### Parallel PR reviews and CI triage
 
+**Coordinator (`local-large`) delegates one `local-small` subagent per PR**
+(operator, 2026-12-31, verbatim: “我觉得我们的巡检应该要要求：大的 OMP local
+large 去开发小的 OMP sub-version，每个负责一个 PR，而不是说所有东西都在里面自己审核、自己处理，就是用 OMP 的 local small 去处理。”):
+
+- The outer patrol session runs on `fleet/local-large` strictly as a coordinator
+  for triage, dispatch, cross-PR ordering, and final verification.
+- Do **not** review diffs, resolve conflicts, or edit/fix pull requests inline
+  in the coordinator's own session. For every open pull request that needs
+  review, CI diagnosis, conflict resolution, or bug fixes, spawn a dedicated
+  subagent running on `fleet/local-small` (e.g., `omp --model fleet/local-small --thinking high`
+  or an OMP task subagent pinned to `fleet/local-small`), **one subagent per PR**
+  (or one per tightly stacked PR pair sharing a head/base branch).
+- Each per-PR `local-small` subagent performs the full code-quality review,
+  applies verified fixes/rebases where authorized, pushes to trigger CI, and
+  returns a structured verdict; the `local-large` coordinator verifies the
+  subagent verdicts and CI, handles cross-PR ordering/merges in `<240`-star
+  independent repositories, and compiles the patrol report.
+
+
 When two or more open pull requests need review, CI failure diagnosis, or
 follow-up in the same run, run review subagents one at a time, each assigned its
 own pull request numbers so two subagents never review or comment on the same
