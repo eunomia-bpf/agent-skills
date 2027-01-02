@@ -412,12 +412,10 @@ large 去开发小的 OMP sub-version，每个负责一个 PR，而不是说所�
 
 
 When two or more open pull requests need review, CI failure diagnosis, or
-follow-up in the same run, run review subagents one at a time, each assigned its
-own pull request numbers so two subagents never review or comment on the same
-pull request, instead of several at once. Quality before volume: the whole run
-occupies at most 2 concurrent model streams (operator, 2026-12-27:
-“eunomia-patrol 能不能把它調成 他頂多只能佔用2”, after 2026-12-26: “最大併發也要改成 5 要保證質量而不是大量”); the eunomia.dev checkout enforces it
-through `.omp/config.yml` (`task.maxConcurrency`).
+follow-up in the same run, dispatch their `local-small` review subagents in
+parallel (within the fleet concurrency setting rather than serially one at a
+time), assigning each subagent its own disjoint pull request numbers so two
+subagents never review or comment on the same pull request.
 
 - **Read-only git inspection without working-tree contention**: parallel review
   subagents inspect diffs and files through ref-specific fetches
